@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+*.db
+*.log
+*.mp4
+*.webp
+homepage.html
+video_detail.html

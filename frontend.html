@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SLporn Browser</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0a0a0a; color: #eee; font-family: system-ui, sans-serif; }
+  header { padding: 20px; border-bottom: 1px solid #222; position: sticky; top: 0; background: rgba(10,10,10,0.95); backdrop-filter: blur(10px); z-index: 10; }
+  h1 { color: #ef4444; font-size: 24px; margin-bottom: 15px; }
+  .search-wrap { display: flex; gap: 10px; max-width: 700px; }
+  input:focus { border-color: #ef4444; }
+  button:hover { background: #dc2626; }
+  .stats { color: #666; font-size: 14px; margin-top: 10px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; padding: 20px; max-width: 1600px; margin: 0 auto; }
+  .card { background: #111; border: 1px solid #222; border-radius: 10px; overflow: hidden; transition: transform 0.2s, border-color 0.2s; cursor: pointer; }
+  .card:hover { transform: translateY(-4px); border-color: #ef4444; }
+  .thumb-wrap { position: relative; aspect-ratio: 16/9; background: #000; }
+  .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; }
+  .title { font-size: 14px; line-height: 1.3; margin-bottom: 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 36px; }
+  .actions { display: flex; gap: 6px; margin-top: 10px; }
+  .actions .dl { background: #059669; }
+  .actions .dl:hover { background: #047857; }
+  .actions .play { background: #3b82f6; }
+  .actions .play:hover { background: #2563eb; }
+  .pagination { display: flex; justify-content: center; gap: 10px; padding: 30px 20px; }
+  .pagination button { padding: 10px 20px; background: #1a1a1a; border: 1px solid #333; }
+  .pagination button:disabled { opacity: 0.3; cursor: not-allowed; }
+  .pagination span { padding: 10px 20px; }
+  .loading { text-align: center; padding: 40px; color: #666; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.95); z-index: 100; padding: 20px; overflow-y: auto; }
+  .modal.active { display: flex; align-items: center; justify-content: center; }
+  .modal video { width: 100%; border-radius: 8px; background: #000; max-height: 70vh; }
+  .modal h2 { color: #ef4444; margin: 15px 0 10px; font-size: 20px; }
+  .modal p { color: #aaa; margin-bottom: 15px; line-height: 1.5; }
+  .modal .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 15px; }
+  .close { position: absolute; top: 10px; right: 15px; background: #ef4444; color: #fff; border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 20px; cursor: pointer; z-index: 1; }
+  .error { color: #ef4444; padding: 20px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 SLporn Browser</h1>
+  <div class="search-wrap">
+    <input id="q" type="text" placeholder="Search videos... (e.g. threesome, indian)" autofocus>
+    <button onclick="search()">Search</button>
+    <button onclick="loadPage(1)" style="background:#333">Clear</button>
+  </div>
+  <div class="stats" id="stats">Loading...</div>
+</header>
+<div id="grid" class="grid"></div>
+<div id="pagination" class="pagination"></div>
+<div id="modal" class="modal" onclick="if(event.target===this)closeModal()">
+  <div class="modal-content" id="modalContent"></div>
+</div>
+<script>
+let currentPage = 1, currentQuery = '', totalVideos = 0;
+const LIMIT = 20;
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function card(v) {
+  const t = (v.title || '').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  return `<div class="card" onclick="openVideo('${v.slug}')">
+    <div class="thumb-wrap"><img src="/api/thumbnail/${v.slug}" loading="lazy" onerror="this.style.opacity=0.2">${v.duration ? `<div class="duration">${v.duration}</div>` : ''}</div>
+    <div class="card-body">
+      <div class="title">${t}</div>
+      <div class="meta"><span>👁 ${v.views || '?'}</span><span>⏱ ${v.duration || '-'}</span></div>
+      <div class="actions">
+        <button class="play" onclick="event.stopPropagation();openVideo('${v.slug}')">▶ Play</button>
+        <button class="dl" onclick="event.stopPropagation();download('${v.slug}')">⬇ DL</button>
+      </div>
+    </div></div>`;
+}
+function render(results) {
+  const grid = document.getElementById('grid');
+  if (!results.length) { grid.innerHTML = '<div class="error" style="grid-column:1/-1">No results</div>'; return; }
+  grid.innerHTML = results.map(card).join('');
+}
+function renderPagination() {
+  const p = document.getElementById('pagination');
+  const totalPages = Math.ceil(totalVideos / LIMIT);
+  p.innerHTML = '';
+  if (!currentQuery) {
+    p.innerHTML = `<button ${currentPage<=1?'disabled':''} onclick="loadPage(${currentPage-1})">← Prev</button><span>Page ${currentPage} / ${totalPages || 1}</span><button ${currentPage>=totalPages?'disabled':''} onclick="loadPage(${currentPage+1})">Next →</button>`;
+  }
+}
+async function loadPage(p) {
+  currentQuery = ''; currentPage = p;
+  document.getElementById('stats').textContent = 'Loading...';
+  document.getElementById('q').value = '';
+  try {
+    const data = await api(`/api/videos?page=${p}&limit=${LIMIT}`);
+    totalVideos = data.total;
+    document.getElementById('stats').textContent = `Total: ${data.total} videos`;
+    render(data.results); renderPagination();
+  } catch (e) { document.getElementById('stats').textContent = 'Error: ' + e.message; }
+}
+async function search() {
+  const q = document.getElementById('q').value.trim();
+  if (!q) return loadPage(1);
+  currentQuery = q;
+  document.getElementById('stats').textContent = `Searching "${q}"...`;
+  try {
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&limit=100`);
+    document.getElementById('stats').textContent = `${data.results.length} results for "${q}"`;
+    render(data.results);
+    document.getElementById('pagination').innerHTML = '';
+  } catch (e) { document.getElementById('stats').textContent = 'Error: ' + e.message; }
+}
+async function openVideo(slug) {
+  const modal = document.getElementById('modal');
+  const content = document.getElementById('modalContent');
+  content.innerHTML = '<div class="loading">Loading...</div>';
+  modal.classList.add('active');
+  try {
+    const v = await api(`/api/video/${slug}`);
+    let tags = [];
+    try { tags = JSON.parse(v.categories || '[]'); } catch(e) {}
+    content.innerHTML = `<button class="close" onclick="closeModal()">×</button>
+      ${v.video_url ? `<video controls autoplay src="/api/video/${slug}/download"></video>` : '<div class="error">No video</div>'}
+      <h2>${(v.title||'').replace(/</g,'&lt;')}</h2>
+      <p>${(v.description||'').replace(/</g,'&lt;')}</p>
+      <div class="tags">${tags.map(tag => `<span class="tag">${tag}</span>`).join('')}</div>
+      <div class="meta"><span>👁 ${v.views||'?'}</span><span>⏱ ${v.duration||'-'}</span></div>
+      <div style="margin-top:15px"><a href="/api/video/${slug}/download" download style="display:inline-block;padding:10px 20px;background:#059669;color:#fff;text-decoration:none;border-radius:8px;font-weight:600">⬇ Download MP4</a></div>`;
+  } catch (e) { content.innerHTML = '<button class="close" onclick="closeModal()">×</button><div class="error">Error: ' + e.message + '</div>'; }
+}
+function closeModal() {
+  document.getElementById('modal').classList.remove('active');
+  document.getElementById('modalContent').innerHTML = '';
+}
+function download(slug) { window.location.href = `/api/video/${slug}/download`; }
+document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+loadPage(1);
+</script>
+</body>
+</html>
