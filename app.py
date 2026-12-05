@@ -106,5 +106,7 @@ def api_scrape(max_pages: int = 50):
     return {"pages_scraped": page - 1, "videos_processed": added, "total_in_db": count_videos(conn)}
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8080)
+    import uvicorn, os
+    port = int(os.environ.get("PORT", 8080))
+    uvicorn.run(app, host="0.0.0.0", port=port)
+
